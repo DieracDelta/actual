@@ -47,7 +47,9 @@ export function useBootstrapped(redirect = true) {
       const bootstrapped = await send('get-did-bootstrap');
       if (url == null && !bootstrapped) {
         // A server hasn't been specified yet
-        const serverURL = window.location.origin;
+        // Include base path for subpath deployments (e.g., /actual)
+        const basePath = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+        const serverURL = window.location.origin + basePath;
         const result: Awaited<
           ReturnType<Handlers['subscribe-needs-bootstrap']>
         > = await send('subscribe-needs-bootstrap', {

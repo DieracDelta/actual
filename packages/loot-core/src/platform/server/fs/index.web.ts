@@ -168,8 +168,22 @@ async function _copySqlFile(
   const { store } = await idb.getStore(await idb.getDatabase(), 'files');
   await idb.set(store, { filepath: topath, contents: '' });
   const fromitem = await idb.get(store, frompath);
-  const fromDbPath = pathToId(fromitem.filepath);
   const toDbPath = pathToId(topath);
+
+  // Handle in-memory only files (not in IndexedDB, e.g., /default-db.sqlite)
+  if (!fromitem) {
+    const contents = FS.readFile(resolveLink(frompath));
+    const tofile = BFS.backend.createFile(toDbPath);
+    try {
+      tofile.open();
+      tofile.write(contents, 0, contents.length, 0);
+    } finally {
+      tofile.close();
+    }
+    return true;
+  }
+
+  const fromDbPath = pathToId(fromitem.filepath);
 
   const fromfile = BFS.backend.createFile(fromDbPath);
   const tofile = BFS.backend.createFile(toDbPath);
@@ -227,16 +241,40 @@ async function _removeFile(filepath: string) {
   FS.unlink(filepath);
 }
 
+// Compute base URL from worker location for subpath deployments
+function getBaseURL(): string {
+  if (typeof self !== 'undefined' && 'location' in self && self.location?.href) {
+    const url = new URL(self.location.href);
+    // Remove worker directories and filenames to get base path
+    // Handles: /actual/kcab/kcab.worker.*.js -> /actual/
+    //          /actual/static/js/browser-server.*.js -> /actual/
+    return url.pathname
+      .replace(/\/kcab\/[^/]*$/, '/')
+      .replace(/\/static\/js\/[^/]*$/, '/');
+  }
+  return process.env.PUBLIC_URL || '/';
+}
+
 // Load files from the server that should exist by default
 async function populateDefaultFilesystem() {
-  const index = await (
-    await fetch(process.env.PUBLIC_URL + 'data-file-index.txt')
-  ).text();
+  const baseURL = getBaseURL();
+  const indexResponse = await fetch(baseURL + 'data-file-index.txt');
+  if (!indexResponse.ok) {
+    throw new Error(`Failed to fetch data-file-index.txt: ${indexResponse.status}`);
+  }
+  const index = await indexResponse.text();
   const files = index
     .split('\n')
     .map(name => name.trim())
     .filter(name => name !== '');
-  const fetchFile = url => fetch(url).then(res => res.arrayBuffer());
+
+  const fetchFile = async (url: string) => {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch ${url}: ${response.status}`);
+    }
+    return response.arrayBuffer();
+  };
 
   // This is hardcoded. We know we must create the migrations
   // directory, it's not worth complicating the index to support
@@ -246,7 +284,7 @@ async function populateDefaultFilesystem() {
 
   await Promise.all(
     files.map(async file => {
-      const contents = await fetchFile(process.env.PUBLIC_URL + 'data/' + file);
+      const contents = await fetchFile(baseURL + 'data/' + file);
       _writeFile('/' + file, contents);
     }),
   );

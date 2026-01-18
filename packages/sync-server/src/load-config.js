@@ -120,6 +120,12 @@ const configSchema = convict({
     default: actualAppWebBuildPath,
     env: 'ACTUAL_WEB_ROOT',
   },
+  basePath: {
+    doc: 'Base path for serving the app (e.g., /actual for reverse proxy subpath).',
+    format: String,
+    default: '/',
+    env: 'ACTUAL_BASE_PATH',
+  },
   loginMethod: {
     doc: 'Authentication method.',
     format: ['password', 'header', 'openid'],
@@ -332,6 +338,7 @@ debug(`Data directory: ${configSchema.get('dataDir')}`);
 debug(`Server files: ${configSchema.get('serverFiles')}`);
 debug(`User files: ${configSchema.get('userFiles')}`);
 debug(`Web root: ${configSchema.get('webRoot')}`);
+debug(`Base path: ${configSchema.get('basePath')}`);
 debug(`Login method: ${configSchema.get('loginMethod')}`);
 debug(`Allowed methods: ${configSchema.get('allowedLoginMethods').join(', ')}`);
 const corsProxyEnabled = configSchema.get('corsProxy.enabled');

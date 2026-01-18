@@ -11,7 +11,16 @@ import type { SqlJsModule } from '.';
 let SQL: SqlJsModule | null = null;
 
 export async function init({
-  baseURL = process.env.PUBLIC_URL,
+  baseURL = (() => {
+    // For web workers, compute path from worker URL, going up from /kcab/
+    // This ensures wasm files are loaded from the correct base path
+    if (typeof self !== 'undefined' && 'location' in self && self.location?.href) {
+      const url = new URL(self.location.href);
+      // Remove the worker filename and kcab directory to get base
+      return url.pathname.replace(/\/kcab\/[^/]*$/, '/');
+    }
+    return process.env.PUBLIC_URL || '/';
+  })(),
 }: { baseURL?: string } = {}) {
   // `initSqlJS` doesn't actually return a real promise, so make sure
   // we're returning a real one for correct semantics

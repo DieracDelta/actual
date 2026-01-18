@@ -105,8 +105,12 @@ export default defineConfig(async ({ mode }) => {
 
   const browserOpen = env.BROWSER_OPEN ? `//${env.BROWSER_OPEN}` : true;
 
+  // Support configurable base path for reverse proxy subpath deployment
+  const basePath = env.ACTUAL_BASE_PATH || '/';
+  const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+
   return {
-    base: '/',
+    base: normalizedBase,
     envPrefix: 'REACT_APP_',
     build: {
       terserOptions: {
@@ -185,16 +189,16 @@ export default defineConfig(async ({ mode }) => {
                 '**/*.{js,css,html,txt,wasm,sql,sqlite,ico,png,woff2,webmanifest}',
               ],
               ignoreURLParametersMatching: [/^v$/],
-              navigateFallback: '/index.html',
+              navigateFallback: `${normalizedBase}index.html`,
               maximumFileSizeToCacheInBytes: 10 * 1024 * 1024, // 10MB
               navigateFallbackDenylist: [
-                /^\/account\/.*$/,
-                /^\/admin\/.*$/,
-                /^\/secret\/.*$/,
-                /^\/openid\/.*$/,
-                /^\/plugins\/.*$/,
-                /^\/kcab\/.*$/,
-                /^\/plugin-data\/.*$/,
+                new RegExp(`^${normalizedBase}account/.*$`),
+                new RegExp(`^${normalizedBase}admin/.*$`),
+                new RegExp(`^${normalizedBase}secret/.*$`),
+                new RegExp(`^${normalizedBase}openid/.*$`),
+                new RegExp(`^${normalizedBase}plugins/.*$`),
+                new RegExp(`^${normalizedBase}kcab/.*$`),
+                new RegExp(`^${normalizedBase}plugin-data/.*$`),
               ],
             },
           }),

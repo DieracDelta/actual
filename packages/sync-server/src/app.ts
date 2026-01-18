@@ -20,23 +20,39 @@ import { config } from './load-config';
 
 const app = express();
 
+// Normalize base path: ensure it starts with / and doesn't end with / (unless it's just /)
+function normalizeBasePath(basePath: string): string {
+  let normalized = basePath.trim();
+  if (!normalized.startsWith('/')) {
+    normalized = '/' + normalized;
+  }
+  if (normalized.length > 1 && normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
+const basePath = normalizeBasePath(config.get('basePath') as string);
+
 process.on('unhandledRejection', reason => {
   console.log('Rejection:', reason);
 });
 
 app.disable('x-powered-by');
+app.set('strict routing', true);
 app.use(cors());
 app.set('trust proxy', config.get('trustedProxies'));
-if (process.env.NODE_ENV !== 'development') {
-  app.use(
-    rateLimit({
-      windowMs: 60 * 1000,
-      max: 500,
-      legacyHeaders: false,
-      standardHeaders: true,
-    }),
-  );
-}
+// Rate limiting disabled - handled by Caddy reverse proxy
+// if (process.env.NODE_ENV !== 'development') {
+//   app.use(
+//     rateLimit({
+//       windowMs: 60 * 1000,
+//       max: 500,
+//       legacyHeaders: false,
+//       standardHeaders: true,
+//     }),
+//   );
+// }
 
 app.use(express.json({ limit: `${config.get('upload.fileSizeLimitMB')}mb` }));
 
@@ -54,25 +70,25 @@ app.use(
   }),
 );
 
-app.use('/sync', syncApp.handlers);
-app.use('/account', accountApp.handlers);
-app.use('/gocardless', goCardlessApp.handlers);
-app.use('/simplefin', simpleFinApp.handlers);
-app.use('/pluggyai', pluggai.handlers);
-app.use('/secret', secretApp.handlers);
+app.use(`${basePath}/sync`, syncApp.handlers);
+app.use(`${basePath}/account`, accountApp.handlers);
+app.use(`${basePath}/gocardless`, goCardlessApp.handlers);
+app.use(`${basePath}/simplefin`, simpleFinApp.handlers);
+app.use(`${basePath}/pluggyai`, pluggai.handlers);
+app.use(`${basePath}/secret`, secretApp.handlers);
 
 if (config.get('corsProxy.enabled')) {
-  app.use('/cors-proxy', corsApp.handlers);
+  app.use(`${basePath}/cors-proxy`, corsApp.handlers);
 }
 
-app.use('/admin', adminApp.handlers);
-app.use('/openid', openidApp.handlers);
+app.use(`${basePath}/admin`, adminApp.handlers);
+app.use(`${basePath}/openid`, openidApp.handlers);
 
-app.get('/mode', (req, res) => {
+app.get(`${basePath}/mode`, (req, res) => {
   res.send(config.get('mode'));
 });
 
-app.get('/info', (_req, res) => {
+app.get(`${basePath}/info`, (_req, res) => {
   function findPackageJson(startDir: string) {
     // find the nearest package.json file while traversing up the directory tree
     let currentPath = startDir;
@@ -113,11 +129,11 @@ app.get('/info', (_req, res) => {
   });
 });
 
-app.get('/health', (_req, res) => {
+app.get(`${basePath}/health`, (_req, res) => {
   res.status(200).json({ status: 'UP' });
 });
 
-app.get('/metrics', (_req, res) => {
+app.get(`${basePath}/metrics`, (_req, res) => {
   res.status(200).json({
     mem: process.memoryUsage(),
     uptime: process.uptime(),
@@ -128,6 +144,8 @@ app.get('/metrics', (_req, res) => {
 app.use((req, res, next) => {
   res.set('Cross-Origin-Opener-Policy', 'same-origin');
   res.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  // Required for COEP - allows same-origin requests to fetch these resources
+  res.set('Cross-Origin-Resource-Policy', 'same-origin');
   next();
 });
 if (process.env.NODE_ENV === 'development') {
@@ -147,11 +165,40 @@ if (process.env.NODE_ENV === 'development') {
   );
 } else {
   console.log('Running in production mode - Serving static React app');
+  console.log(`Base path: ${basePath}`);
 
-  app.use(express.static(config.get('webRoot'), { index: false }));
-  app.get('/{*splat}', (req, res) =>
+  // Redirect base path without trailing slash to with trailing slash
+  if (basePath !== '/') {
+    app.get(basePath, (req, res) => res.redirect(301, `${basePath}/`));
+  }
+
+  // Serve index.html for root path (must be before static middleware)
+  app.get(`${basePath}/`, (req, res) =>
     res.sendFile('index.html', { root: config.get('webRoot') }),
   );
+
+  // Serve sql-wasm.wasm from any subdirectory (web workers request it relative to their location)
+  app.get(`${basePath}/:subdir/sql-wasm.wasm`, (req, res) =>
+    res.sendFile('sql-wasm.wasm', { root: config.get('webRoot') }),
+  );
+
+  // Catch-all for sql-wasm.wasm - handles malformed URLs from sql.js library
+  // (e.g., /actual/static/js/browser-server.Bww9SuVi.jssql-wasm.wasm)
+  app.get(/.*sql-wasm\.wasm$/, (req, res) =>
+    res.sendFile('sql-wasm.wasm', { root: config.get('webRoot') }),
+  );
+
+  // Serve static files (JS, CSS, etc)
+  app.use(basePath, express.static(config.get('webRoot')));
+
+  // SPA fallback - serve index.html for all other routes (except static file extensions)
+  app.get(`${basePath}/{*splat}`, (req, res, next) => {
+    // Don't serve index.html for requests that look like static files
+    if (req.path.match(/\.(js|css|wasm|map|json|ico|png|jpg|jpeg|gif|svg|woff|woff2|ttf|eot)$/i)) {
+      return next();
+    }
+    res.sendFile('index.html', { root: config.get('webRoot') });
+  });
 }
 
 function parseHTTPSConfig(value: string) {
